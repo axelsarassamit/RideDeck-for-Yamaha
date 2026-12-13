@@ -158,20 +158,19 @@ object CcuProtocol {
     fun numberList(message: Message, fieldNumber: Int): List<Int> {
         val ids = mutableListOf<Int>()
         for (field in fields(message.payload).filter { it.number == fieldNumber }) {
-            field.integer?.let { require(it in 0..65535); ids.add(it.toInt()) }
+            field.integer?.let { require(ids.size < 256 && it in 0..65535); ids.add(it.toInt()) }
             field.bytes?.let { packed ->
                 var at = 0
                 while (at < packed.size) {
                     var value = 0; var complete = false
                     for (shift in 0..14 step 7) {
-                        require(at < packed.size); val b = packed[at++].toInt() and 255
+                        require(at < packed.size && ids.size < 256); val b = packed[at++].toInt() and 255
                         value = value or ((b and 127) shl shift)
                         if (b < 128) { complete = true; break }
                     }
                     require(complete && value in 0..65535); ids.add(value)
                 }
             }
-            require(ids.size <= 256)
         }
         return ids.distinct()
     }
@@ -211,14 +210,19 @@ object CcuProtocol {
             id = header[0].toInt() and 255; expected = size; data = ByteArray(size); started = now
         }
         fun accept(fragment: ByteArray, now: Long): ByteArray? {
-            require(id >= 0 && now - started in 0..15000 && fragment.size > 4)
-            require(fragment[0].toInt() and 255 == id)
-            val offset = u(fragment, 1, 3); val part = fragment.copyOfRange(4, fragment.size)
-            require(offset <= at && offset + part.size <= expected)
-            if (offset < at) { require(offset + part.size <= at && data.copyOfRange(offset, offset + part.size).contentEquals(part)); return null }
-            part.copyInto(data, offset); at += part.size
-            if (at != expected) return null
-            val completed = data.copyOf(); clear(); return completed
+            try {
+                require(id >= 0 && now - started in 0..15000 && fragment.size > 4)
+                require(fragment[0].toInt() and 255 == id)
+                val offset = u(fragment, 1, 3); val part = fragment.copyOfRange(4, fragment.size)
+                require(offset <= at && offset + part.size <= expected)
+                if (offset < at) { require(offset + part.size <= at && data.copyOfRange(offset, offset + part.size).contentEquals(part)); return null }
+                part.copyInto(data, offset); at += part.size
+                if (at != expected) return null
+                val completed = data.copyOf(); clear(); return completed
+            } catch (failure: RuntimeException) {
+                clear()
+                throw failure
+            }
         }
     }
 }

@@ -20,7 +20,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - run: chmod +x gradlew && ./gradlew --no-daemon --max-workers=2 testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+      - run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+          ./gradlew --no-daemon --max-workers=2 -PphoneTestVariant=release testReleaseUnitTest
       - name: Check compiled app text encoding
         run: python3 scripts/check_text_encoding.py --apk app/build/outputs/apk/debug/app-debug.apk
       - name: Build and test isolated migration tooling

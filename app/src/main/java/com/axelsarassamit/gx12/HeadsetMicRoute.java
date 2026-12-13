@@ -34,9 +34,10 @@ public final class HeadsetMicRoute {
             previousMode = audio.getMode();
             if (previousMode != AudioManager.MODE_NORMAL) { fail("Audio is busy with a call or another voice app. End it and try again."); return; }
             if (Build.VERSION.SDK_INT >= 31) {
-                AudioDeviceInfo headset = null;
-                for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
-                    if (bluetooth(device.getType(), Build.VERSION.SDK_INT)) { headset = device; break; }
+                AudioDeviceInfo headset = audio.getCommunicationDevice();
+                if (headset != null && !headsetInput(headset.getType(), Build.VERSION.SDK_INT)) headset = null;
+                if (headset == null) for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+                    if (headsetInput(device.getType(), Build.VERSION.SDK_INT)) { headset = device; break; }
                 }
                 if (headset == null) { usePhoneMicrophone(); return; }
                 previousDevice = audio.getCommunicationDevice(); owned = true;
@@ -44,7 +45,7 @@ public final class HeadsetMicRoute {
                 if (!audio.setCommunicationDevice(headset)) { usePhoneMicrophone(); return; }
             } else {
                 boolean hasHeadset = false;
-                for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_INPUTS | AudioManager.GET_DEVICES_OUTPUTS)) {
                     if (bluetooth(device.getType(), Build.VERSION.SDK_INT)) { hasHeadset = true; break; }
                 }
                 if (!hasHeadset || !audio.isBluetoothScoAvailableOffCall()) { usePhoneMicrophone(); return; }
@@ -61,10 +62,14 @@ public final class HeadsetMicRoute {
     static boolean bluetooth(int type, int sdk) {
         return type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || (sdk >= 31 && type == AudioDeviceInfo.TYPE_BLE_HEADSET);
     }
+    static boolean headsetInput(int type, int sdk) {
+        return bluetooth(type, sdk) || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+            || type == AudioDeviceInfo.TYPE_USB_HEADSET || type == AudioDeviceInfo.TYPE_USB_DEVICE;
+    }
     private boolean connected() {
         if (Build.VERSION.SDK_INT >= 31) {
             AudioDeviceInfo current = audio.getCommunicationDevice();
-            return current != null && bluetooth(current.getType(), Build.VERSION.SDK_INT);
+            return current != null && headsetInput(current.getType(), Build.VERSION.SDK_INT);
         }
         return scoConnected;
     }

@@ -26,6 +26,7 @@ class YamahaCastService : Service() {
         @JvmField @Volatile var autoReconnectPaused = false
         @JvmField @Volatile var connectedAddress = ""
         const val STOP = "ridebridge.STOP_CAST"
+        @JvmStatic fun stop(context: android.content.Context) { context.startService(Intent(context,YamahaCastService::class.java).setAction(STOP)) }
     }
     private val main = Handler(Looper.getMainLooper())
     private val watchdog = Executors.newSingleThreadScheduledExecutor()
@@ -34,6 +35,8 @@ class YamahaCastService : Service() {
     @Volatile private var socket: BluetoothSocket? = null
     @Volatile private var deadline = 0L
     private var worker: Thread? = null
+    private var pendingRestart: Intent? = null
+    private var pendingRestartId = 0
     private var dedicated = false
     @Volatile private var automatic = false
     private var waitingForFrameSince = 0L
@@ -53,7 +56,13 @@ class YamahaCastService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (RideAppExit.closed(this)) return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        if (intent?.action == STOP) { RideBackgroundSession.castStopped(this); autoReconnectPaused = true; automatic = false; automaticFallbackPending = false; running=false; try { socket?.close() } catch(_: Exception) { }; stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == STOP) {
+            RideBackgroundSession.castStopped(this); autoReconnectPaused = true; automatic = false; automaticFallbackPending = false
+            running=false;active=false;worker?.interrupt();try { socket?.close() } catch(_: Exception) { }
+            if(worker?.isAlive!=true){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId)}
+            return START_NOT_STICKY
+        }
+        if(!running && worker?.isAlive==true) { pendingRestart=intent?.let { Intent(it) };pendingRestartId=startId;return START_STICKY }
         if (running || active) return START_STICKY
         autoReconnectPaused = false
         sessionId = intent?.getStringExtra("session") ?: if(intent == null) RideBackgroundSession.castSession(this) else "manual"
@@ -65,7 +74,7 @@ class YamahaCastService : Service() {
             RideBackgroundSession.castStopped(this)
             status = "Choose a paired Yamaha dash in Setup."
             automaticFallbackPending = automatic
-            stopSelf(); return START_NOT_STICKY
+            return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         }
         try {
             val nm = getSystemService(NotificationManager::class.java)
@@ -100,7 +109,7 @@ class YamahaCastService : Service() {
             worker = Thread({
                 try {
                     while(running) {
-                        receiverFailure=null; imageRequested=true; turnListRequested=false; refreshTurnList.set(false); ackQueue.clear()
+                        waitingForFrameSince=0L;receiverFailure=null; imageRequested=true; turnListRequested=false; refreshTurnList.set(false); ackQueue.clear()
                         deadline=SystemClock.elapsedRealtime()+20000
                         wake?.start()
                         try { cast(address) } finally { wake?.stop() }
@@ -112,14 +121,16 @@ class YamahaCastService : Service() {
                     }
                 } catch(_: InterruptedException) { Thread.currentThread().interrupt() }
                 catch(error: Exception) { running=false; RideBackgroundSession.castStopped(this); status="Bike connection stopped. Open RideDeck to reconnect."; diagnostic("Connection worker failed exception=${error.javaClass.simpleName}") }
-                finally { wake?.stop(); main.post { stopSelf() } }
+                finally { wake?.stop(); main.post {
+                    val restart=pendingRestart;val restartId=pendingRestartId;pendingRestart=null;pendingRestartId=0
+                    if(restart!=null)onStartCommand(restart,0,restartId) else { active=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf() }
+                } }
             }, "RideDeckBluetooth").also { it.start() }
         } catch (_: Exception) {
             status = "Could not start sharing. Check nearby-device access and try again."
             automaticFallbackPending = automatic
             RideBackgroundSession.castStopped(this)
-            stopSelf()
-            return START_NOT_STICKY
+            return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         }
         return START_STICKY
     }

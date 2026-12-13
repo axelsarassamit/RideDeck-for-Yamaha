@@ -12,4 +12,9 @@ public class ReplyActionPolicyTest {
         assertEquals(0, ReplyActionPolicy.rank(1, false, true));
         assertEquals(0, ReplyActionPolicy.rank(1, true, false));
     }
+    @Test public void editChoicesCannotBeEnabledWhenFreeFormRepliesAreDisabled() {
+        assertEquals(0, ReplyActionPolicy.editChoicesMode(2, false, 2, 1, 0));
+        assertEquals(2, ReplyActionPolicy.editChoicesMode(2, true, 2, 1, 0));
+        assertEquals(1, ReplyActionPolicy.editChoicesMode(1, false, 2, 1, 0));
+    }
 }

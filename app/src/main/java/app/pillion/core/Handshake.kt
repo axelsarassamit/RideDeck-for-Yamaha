@@ -32,9 +32,12 @@ class Handshake(
     }
 
     private fun awaitService(serviceType: Int): NaviFrameView {
-        var f = reader.next()
-        while (f.serviceType != serviceType) f = reader.next()
-        return f
+        repeat(MAX_SKIPPED_FRAMES + 1) { skipped ->
+            val frame = reader.next()
+            if (frame.serviceType == serviceType) return frame
+            check(skipped < MAX_SKIPPED_FRAMES) { "Too many unexpected Yamaha handshake frames" }
+        }
+        error("Yamaha handshake frame limit exceeded")
     }
 
     private fun send(serviceType: Int, payloadDataType: Int, payload: ByteArray) {
@@ -42,6 +45,7 @@ class Handshake(
     }
 
     private companion object {
+        const val MAX_SKIPPED_FRAMES = 64
         // appVersion 1820 (0x071c) + extra
         val AUTH_REQUEST_PAYLOAD = byteArrayOf(0x1c, 0x07, 0, 1, 0, 0, 0, 0)
 

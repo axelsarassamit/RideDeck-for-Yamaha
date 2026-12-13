@@ -35,12 +35,13 @@ object CcuTelemetry {
     data class Fault(val server: Int, val code: Int, val status: Int)
     fun faults(message: CcuProtocol.Message): List<Fault> {
         require(message.command == 0x106)
-        return CcuProtocol.fields(message.payload).filter { it.number == 3 && it.bytes != null }.map { item ->
+        return CcuProtocol.fields(message.payload).filter { it.number == 3 && it.bytes != null }.mapNotNull { item ->
             val fields = CcuProtocol.fields(item.bytes!!)
             fun value(n: Int) = fields.firstOrNull { it.number == n }?.integer ?: 0L
+            if (value(1) != 1248L) return@mapNotNull null
             require(value(1) in 0..65535 && value(2) in 0..65535 && value(3) in 0..4)
             Fault(value(1).toInt(), value(2).toInt(), value(3).toInt())
-        }.filter { it.server == 1248 }
+        }
     }
     fun injectionCount(message: CcuProtocol.Message): Long? {
         if (message.command != 0x120 || message.payload.size != 4) return null

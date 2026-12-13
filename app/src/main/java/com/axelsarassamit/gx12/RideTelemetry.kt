@@ -8,7 +8,9 @@ import app.pillion.core.RideMeasurements
 class RideTelemetry(private val c:Context):SensorEventListener,LocationListener {
     private val manager=c.getSystemService(SensorManager::class.java)
     private val locations=c.getSystemService(LocationManager::class.java)
-    private var up:DoubleArray?=null
+    private val rotationMatrix=FloatArray(9)
+    private val up=DoubleArray(3)
+    private var baseline=loadBaseline()
     private var sensorAt=0L
     private var stableLean:Double?=null
     private var previousLean:Double?=null
@@ -25,18 +27,17 @@ class RideTelemetry(private val c:Context):SensorEventListener,LocationListener 
         }
     }
     override fun onSensorChanged(event:SensorEvent) {
-        if(event.accuracy==SensorManager.SENSOR_STATUS_UNRELIABLE) { stableLean=null;up=null;return }
-        val matrix=FloatArray(9);SensorManager.getRotationMatrixFromVector(matrix,event.values)
-        up=doubleArrayOf(matrix[6].toDouble(),matrix[7].toDouble(),matrix[8].toDouble());sensorAt=event.timestamp
-        val baseline=RidePreferences.prefs(c).getString("lean_baseline","").orEmpty().split(',').mapNotNull { it.toDoubleOrNull() }.toDoubleArray()
-        val angle=RideMeasurements.lean(up!!,baseline)
+        if(event.accuracy==SensorManager.SENSOR_STATUS_UNRELIABLE) { stableLean=null;previousLean=null;stableCount=0;sensorAt=0L;return }
+        SensorManager.getRotationMatrixFromVector(rotationMatrix,event.values)
+        up[0]=rotationMatrix[6].toDouble();up[1]=rotationMatrix[7].toDouble();up[2]=rotationMatrix[8].toDouble();sensorAt=event.timestamp
+        val angle=RideMeasurements.lean(up,baseline)
         if(angle!=null && previousLean?.let { kotlin.math.abs(angle-it)<=3 }==true) stableCount++ else stableCount=0
         previousLean=angle;stableLean=angle?.takeIf { stableCount>=5 }
     }
     fun calibrate():Boolean {
-        val value=up ?: return false
-        if(android.os.SystemClock.elapsedRealtimeNanos()-sensorAt !in 0..1_000_000_000L || RideMeasurements.lean(value,value)==null) return false
-        RidePreferences.prefs(c).edit().putString("lean_baseline",value.joinToString(",")).apply();return true
+        if(android.os.SystemClock.elapsedRealtimeNanos()-sensorAt !in 0..1_000_000_000L || RideMeasurements.lean(up,up)==null) return false
+        baseline=up.copyOf()
+        RidePreferences.prefs(c).edit().putString("lean_baseline",baseline.joinToString(",")).apply();return true
     }
     override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int) { if(accuracy==SensorManager.SENSOR_STATUS_UNRELIABLE) stableLean=null }
     override fun onLocationChanged(location:Location) {
@@ -44,4 +45,7 @@ class RideTelemetry(private val c:Context):SensorEventListener,LocationListener 
         RideBookStore.record(c,location,lean)
     }
     fun stop() { manager.unregisterListener(this);runCatching { locations.removeUpdates(this) } }
+
+    private fun loadBaseline():DoubleArray = RidePreferences.prefs(c).getString("lean_baseline","").orEmpty()
+        .split(',').mapNotNull { it.toDoubleOrNull() }.takeIf { it.size==3 }?.toDoubleArray() ?: DoubleArray(0)
 }

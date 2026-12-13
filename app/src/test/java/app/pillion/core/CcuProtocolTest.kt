@@ -92,4 +92,17 @@ class CcuProtocolTest {
         rejects { CcuProtocol.supportedIds(packed, 1249) }
         rejects { CcuProtocol.supportedIds(CcuProtocol.Message(0x127, bytes("18e00922028080")), 1248) }
     }
+
+    @Test fun packedNumberListsStopAt256EntriesWhileDecoding() {
+        val packed = CcuProtocol.packed(4, List(256) { it })
+        assertEquals(256, CcuProtocol.numberList(CcuProtocol.Message(0x127, packed), 4).size)
+        rejects { CcuProtocol.numberList(CcuProtocol.Message(0x127, CcuProtocol.packed(4, List(256) { it }) + CcuProtocol.packed(4, listOf(1))), 4) }
+    }
+
+    @Test fun failedAssemblyDropsItsAllocatedTransferState() {
+        val assembly = CcuProtocol.Assembly()
+        assembly.begin(bytes("01000006"), 10)
+        rejects { assembly.accept(bytes("01000003ddeeff"), 11) }
+        rejects { assembly.accept(bytes("01000000aabbcc"), 12) }
+    }
 }

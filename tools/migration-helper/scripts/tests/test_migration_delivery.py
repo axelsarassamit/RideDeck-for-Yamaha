@@ -69,6 +69,13 @@ class MigrationDeliveryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_helper(badging, CERTIFICATE, changed, TARGET_SHA)
 
+    def test_debuggable_migration_helpers_are_rejected_in_manifest_and_badging(self):
+        badging, tree = helper_fixture()
+        debug_tree = re.sub(r"(    E: application[^\n]*\n)", r"\g<1>      A: android:debuggable(0x0101000f)=(type 0x12)0xffffffff\n", tree, count=1)
+        for changed_badging, changed_tree in [(badging, debug_tree), (badging + "\napplication-debuggable\n", tree)]:
+            with self.assertRaises(ValueError):
+                validate_helper(changed_badging, CERTIFICATE, changed_tree, TARGET_SHA)
+
     def test_permissions_components_and_launcher_are_rejected(self):
         badging, tree = helper_fixture()
         for element in ["uses-permission", "uses-permission-sdk-23", "permission", "queries"]:
