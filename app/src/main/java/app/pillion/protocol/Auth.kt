@@ -24,7 +24,7 @@ object Auth {
     fun partNumber(secDataPayload: ByteArray): String {
         require(secDataPayload.size in NONCE_LEN..256) { "Invalid Yamaha authentication challenge" }
         val n = secDataPayload.size - NONCE_LEN
-        val chars = CharArray(n) { i -> (secDataPayload[i].toInt() xor OBFUSCATION).toChar() }
+        val chars = CharArray(n) { i -> ((secDataPayload[i].toInt() and 0xff) xor OBFUSCATION).toChar() }
         return chars.concatToString()
     }
 }

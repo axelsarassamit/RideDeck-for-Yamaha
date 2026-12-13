@@ -19,8 +19,8 @@ class DashRideService : Service() {
             try { c.startForegroundService(Intent(c,DashRideService::class.java).setAction("START")) }
             catch(_: RuntimeException) { bridgeStatus="Open RideDeck and try Start ride again" }
         }
-        @JvmStatic fun pause(c: Context) { RideBookStore.pause(c);session.pause(SystemClock.elapsedRealtime());DashRecordingConnection.close();recordingStatus="";c.stopService(Intent(c,DashRideService::class.java)) }
-        @JvmStatic fun end(c: Context) { RideBookStore.pause(c,true);session.end();DashRecordingConnection.close();recordingStatus="";c.stopService(Intent(c,DashRideService::class.java)) }
+        @JvmStatic fun pause(c: Context) { RideBookStore.pause(c);session.pause(SystemClock.elapsedRealtime());DashRecordingConnection.close();recordingStatus="";c.startService(Intent(c,DashRideService::class.java).setAction("PAUSE")) }
+        @JvmStatic fun end(c: Context) { RideBookStore.pause(c,true);session.end();DashRecordingConnection.close();recordingStatus="";c.startService(Intent(c,DashRideService::class.java).setAction("END")) }
     }
     private val main=Handler(Looper.getMainLooper())
     @Volatile private var live=false
@@ -32,7 +32,7 @@ class DashRideService : Service() {
         if(RideAppExit.closed(this)) return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if(intent?.action=="PAUSE") { RideBookStore.pause(this);session.pause(SystemClock.elapsedRealtime());stopSelf();return START_NOT_STICKY }
         if(intent?.action=="END") { RideBookStore.pause(this,true);session.end();stopSelf();return START_NOT_STICKY }
-        if(intent?.action!="START") { stopSelf();return START_NOT_STICKY }
+        if(intent?.action!="START") return RideAppExit.rejectQueuedStart(this,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if(live) return START_NOT_STICKY
         val manager=getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("dash_ride","Ride session",NotificationManager.IMPORTANCE_LOW))

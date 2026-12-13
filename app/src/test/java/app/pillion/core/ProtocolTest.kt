@@ -37,6 +37,36 @@ class ProtocolTest {
         FrameReader(MemoryLink(bytes)).next()
     }
     @Test(expected = IllegalArgumentException::class) fun shortAuthRejected() { Auth.partNumber(byteArrayOf(1)) }
+    @Test fun highBitAuthBytesAreDecodedAsUnsignedCharacters() {
+        val payload = byteArrayOf(0x80.toByte(), 0xff.toByte(), 1, 2, 3, 4)
+        val result = Auth.partNumber(payload)
+        assertEquals(0x8a, result[0].code)
+        assertEquals(0xf5, result[1].code)
+    }
+    @Test fun frameCodecRejectsInvalidOffsetsAndUnsignedLengthOverflow() {
+        val frame = NaviLiteCodec.build(1, 2, 3, byteArrayOf(9))
+        assertEquals(-1, NaviLiteCodec.frameLengthAt(frame, -1))
+        assertEquals(-1, NaviLiteCodec.frameLengthAt(frame, frame.size))
+        assertEquals(-1, NaviLiteCodec.frameLengthAt(frame.copyOf(15), 0))
+        val huge = frame.copyOf()
+        huge[7] = 0xff.toByte(); huge[8] = 0xff.toByte(); huge[9] = 0xff.toByte(); huge[10] = 0xff.toByte()
+        assertEquals(-1, NaviLiteCodec.frameLengthAt(huge, 0))
+        try { NaviLiteCodec.serviceTypeAt(frame, -1); fail("negative offset accepted") } catch (_: IllegalArgumentException) { }
+        try { NaviLiteCodec.payloadAt(frame.copyOf(16), 0); fail("truncated payload accepted") } catch (_: IllegalArgumentException) { }
+    }
+    @Test(expected = IllegalStateException::class) fun handshakeStopsAfterBoundedUnexpectedFrames() {
+        val unexpectedFrames = (0 until 70).fold(byteArrayOf()) { bytes, _ ->
+            bytes + NaviLiteCodec.build(5, 1, 0, byteArrayOf())
+        }
+        val input = MemoryLink(unexpectedFrames)
+        val channel = object : ByteChannel {
+            override fun open() {}
+            override fun close() {}
+            override fun write(bytes: ByteArray) {}
+            override fun read(buffer: ByteArray) = input.read(buffer)
+        }
+        Handshake(channel, FrameReader(channel)).perform()
+    }
     @Test fun xmaxSizeAndChallenge() {
         val decoded = "006-B3952-01".toByteArray() + byteArrayOf(1, 2, 3, 4)
         val encoded = decoded.map { (it.toInt() xor 10).toByte() }.toByteArray()

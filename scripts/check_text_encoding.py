@@ -5,6 +5,7 @@ Use --apk to inspect the compiled DEX strings as well as repository text.
 """
 from pathlib import Path
 import argparse
+import os
 import re
 import struct
 import subprocess
@@ -43,14 +44,21 @@ def check_file(path):
     except UnicodeDecodeError:
         return ['invalid UTF-8']
 
-def source_files():
-    result = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-        cwd=ROOT, capture_output=True, check=True)
-    for name in sorted(set(result.stdout.decode('utf-8').split('\0'))):
-        if not name:
-            continue
-        path = ROOT / name
-        if path.is_file() and (path.suffix.lower() in TEXT_SUFFIXES or not path.suffix or name == '.gitignore'):
+def source_files(root=ROOT):
+    root = Path(root)
+    if (root / '.git').exists():
+        result = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+            cwd=root, capture_output=True, check=True)
+        candidates = (root / name for name in result.stdout.decode('utf-8').split('\0') if name)
+    else:
+        ignored = {'.git', '.gradle', '.idea', '.kotlin', 'build', 'node_modules', '.cxx', '.externalNativeBuild'}
+        paths = []
+        for folder, dirs, names in os.walk(root):
+            dirs[:] = [directory for directory in dirs if directory not in ignored]
+            paths.extend(Path(folder) / name for name in names)
+        candidates = iter(paths)
+    for path in sorted(set(candidates)):
+        if path.is_file() and (path.suffix.lower() in TEXT_SUFFIXES or not path.suffix or path.name == '.gitignore'):
             yield path
 
 def dex_strings(data):

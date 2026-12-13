@@ -16,8 +16,8 @@ class BikeDataService : Service() {
                 .putExtra("device", address).putExtra("during_ride", duringRide).putExtra("automatic", automatic)) }
             catch (_: RuntimeException) { BikeDataStore.status("Open RideDeck and try the bike-data connection again.", false) }
         }
-        fun stop(c: Context) { YamahaBikeAutoConnect.pause(); c.stopService(Intent(c, BikeDataService::class.java)) }
-        fun stopAutomatic(c: Context) { if (current?.automatic == true) c.stopService(Intent(c, BikeDataService::class.java)) }
+        fun stop(c: Context) { YamahaBikeAutoConnect.pause(); c.startService(Intent(c, BikeDataService::class.java).setAction("STOP")) }
+        fun stopAutomatic(c: Context) { if (current?.automatic == true) c.startService(Intent(c, BikeDataService::class.java).setAction("STOP")) }
         fun selectedAddress(): String = current?.client?.bikeAddress ?: YamahaCastService.connectedAddress
     }
     private val main = Handler(Looper.getMainLooper())
@@ -32,15 +32,15 @@ class BikeDataService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (RideAppExit.closed(this)) return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (intent?.action == "STOP") { YamahaBikeAutoConnect.pause(); stopSelf(); return START_NOT_STICKY }
-        if (intent?.action != "START") { stopSelf(); return START_NOT_STICKY }
-        if (client != null) { BikeDataStore.status("Bike data is already connecting or connected. Stop it before choosing another bike.", client?.isAuthenticated == true); return START_NOT_STICKY }
+        if (intent?.action != "START") return RideAppExit.rejectQueuedStart(this,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (client != null) { BikeDataStore.status("Bike data is already connecting or connected. Stop it before choosing another bike.", client?.isAuthenticated == true); return RideAppExit.rejectQueuedStart(this,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
         automatic = intent.getBooleanExtra("automatic", false)
         val device = try {
             val manager = getSystemService(BluetoothManager::class.java)
             manager.adapter.bondedDevices.firstOrNull { it.address == intent.getStringExtra("device") &&
                 (it.name.orEmpty().contains("YCCU", true) || it.name.orEmpty().contains("Yamaha", true)) }
         } catch (_:SecurityException) { null } catch (_:RuntimeException) { null }
-        if (device == null) { BikeDataStore.status("Selected Yamaha pairing unavailable. Check Bluetooth and Nearby devices permission.", false); stopSelf(); return START_NOT_STICKY }
+        if (device == null) { BikeDataStore.status("Selected Yamaha pairing unavailable. Check Bluetooth and Nearby devices permission.", false); return RideAppExit.rejectQueuedStart(this,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
         // Another GATT client may still own the data session after its screen was closed.
         // Do not authenticate over that session or disconnect a connection belonging to it.
         val alreadyConnected=try {
@@ -50,7 +50,7 @@ class BikeDataService : Service() {
         if(alreadyConnected) {
             BikeDataStore.start(this)
             BikeDataStore.stop(this,"The Yamaha data service is already connected to another app. Disconnect Y-Connect and nRF Connect first; closing their screen may leave them connected. The map connection can remain in use.")
-            stopSelf();return START_NOT_STICKY
+            return RideAppExit.rejectQueuedStart(this,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         }
         try {
             val notifications = getSystemService(NotificationManager::class.java)

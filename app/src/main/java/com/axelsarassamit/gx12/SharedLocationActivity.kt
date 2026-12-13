@@ -92,7 +92,7 @@ class SharedLocationActivity : Activity() {
                 if (target.isEmpty()) { field.error = "Enter a destination"; return@setOnClickListener }
                 val coordinate=runCatching { NavigationApi.coordinate(target) }.getOrNull()
                 if(coordinate!=null) RoutePreviewActivity.open(this,coordinate)
-                else startActivity(Intent(this, MainActivity::class.java).putExtra("shared_destination", target))
+                else { MainActivity.offerSharedDestination(target);startActivity(Intent(this, MainActivity::class.java)) }
                 finish()
             }
         }

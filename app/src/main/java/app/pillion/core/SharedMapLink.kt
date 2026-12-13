@@ -30,6 +30,7 @@ object SharedMapLink {
             }
         }
         val decoded = decode(uri.rawPath.orEmpty())
+        require(!decoded.contains("://")) { "Nested URL paths are not destinations" }
         Regex("!3d(-?\\d+(?:\\.\\d+)?)!4d(-?\\d+(?:\\.\\d+)?)").findAll(decoded).lastOrNull()?.let {
             return coordinate(it.groupValues[1], it.groupValues[2])
         }
@@ -38,9 +39,10 @@ object SharedMapLink {
         val dir = parts.indexOf("dir")
         if (dir >= 0) {
             val target = parts.drop(dir + 1).takeWhile { !it.startsWith('@') && !it.startsWith("data=") }.lastOrNull { it.isNotBlank() }
-            target?.let { validateCoordinate(it); return it.take(500) }
+            target?.takeIf { !it.contains("://") }?.let { validateCoordinate(it); return it.take(500) }
         }
         Regex("/maps/(?:place|search)/([^/]+)").find(decoded)?.groupValues?.get(1)?.let {
+            require(!it.contains("://")) { "Nested URL paths are not destinations" }
             validateCoordinate(it)
             return it.take(500)
         }

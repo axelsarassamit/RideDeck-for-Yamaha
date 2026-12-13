@@ -18,7 +18,6 @@ N: android=http://schemas.android.com/apk/res/android
       A: android:functionalTest(0x01010023)=(type 0x12)0x0
     E: application (line=18)
       A: android:label(0x01010001)="RideDeck migration helper (TEST ONLY)" (Raw: "RideDeck migration helper (TEST ONLY)")
-      A: android:debuggable(0x0101000f)=(type 0x12)0xffffffff
       A: android:testOnly(0x01010272)=(type 0x12)0xffffffff
       A: android:allowBackup(0x01010280)=(type 0x12)0x0
       A: android:extractNativeLibs(0x010104ea)=(type 0x12)0x0

@@ -172,7 +172,7 @@ class CcuDiagnosticClient(private val context: Context, private val report: (Str
     private fun post(client: BluetoothGatt, block: () -> Unit) { main.post { if (!closed && client === gatt) block() } }
     private fun queue(kind: String, uuid: UUID, start: () -> Boolean, priority: Boolean = false, done: () -> Unit = {}) {
         if (closed) return
-        check(operations.size < 128)
+        if (operations.size >= 128) { fail("Bluetooth data queue backed up. Reconnecting."); return }
         val operation = Operation(kind, uuid, start, done)
         if (priority) operations.addFirst(operation) else operations.addLast(operation)
         pump()
@@ -400,7 +400,8 @@ class CcuDiagnosticClient(private val context: Context, private val report: (Str
         stopDiscovery()
         credentials.fill(0); transfer.fill(0); operations.clear(); pending = null; assembly.clear(); notifications.clear()
         runCatching { socket?.close() }; socket = null
-        runCatching { gatt?.disconnect(); gatt?.close() }; gatt = null; service = null
+        runCatching { gatt?.disconnect() }
+        runCatching { gatt?.close() }; gatt = null; service = null
         worker.shutdownNow()
         ended()
     }

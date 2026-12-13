@@ -21,4 +21,14 @@ class SharedMapLinkTest {
     @Test(expected=IllegalArgumentException::class) fun rejectsInvalidSharedCoordinates() {
         SharedMapLink.destination("https://www.google.com/maps/search/?api=1&query=91,181")
     }
+    @Test fun rejectsNestedUrlsInsideDestinationPaths() {
+        for (url in listOf(
+            "https://www.google.com/maps/dir/Origin/https://evil.example/path",
+            "https://www.google.com/maps/place/https%3A%2F%2Fevil.example"
+        )) assertNullOrReject(url)
+    }
+    private fun assertNullOrReject(url:String) {
+        try { assertNull(SharedMapLink.destination(url)) }
+        catch (_: IllegalArgumentException) { }
+    }
 }

@@ -117,11 +117,16 @@ object NavigationApi {
         val (lat,lon)=app.pillion.core.DestinationInput.coordinates(text) ?: return null
         return NavigationPlace("Pinned coordinates",lat,lon,"pin")
     }
-    fun search(context: Context, query: String, location: Location?): List<NavigationPlace> {
+    fun search(context: Context, query: String, location: Location?): List<NavigationPlace> = search(context,query,location,0)
+    private fun search(context: Context, query: String, location: Location?, linkDepth: Int): List<NavigationPlace> {
         coordinate(query)?.let { return listOf(it) }
         if(query.startsWith("https://")) {
             val destination=app.pillion.core.SharedMapLink.destination(query)
-            if(destination!=null) { coordinate(destination)?.let { return listOf(it) }; return search(context,destination,location) }
+            if(destination!=null) {
+                coordinate(destination)?.let { return listOf(it) }
+                if(linkDepth>=1)return emptyList()
+                return search(context,destination,location,linkDepth+1)
+            }
         }
         if(TomTomApi.configured(context)) {
             val found=runCatching { TomTomApi.search(context,query,location) }.getOrDefault(emptyList())

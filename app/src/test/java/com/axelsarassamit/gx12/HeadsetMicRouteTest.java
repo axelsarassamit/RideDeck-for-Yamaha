@@ -12,4 +12,9 @@ public class HeadsetMicRouteTest {
   assertTrue(HeadsetMicRoute.bluetooth(AudioDeviceInfo.TYPE_BLE_HEADSET,31));
   assertFalse(HeadsetMicRoute.bluetooth(AudioDeviceInfo.TYPE_BLE_HEADSET,30));
  }
+ @Test public void acceptsWiredAndUsbHeadsetInputs() {
+  assertTrue(HeadsetMicRoute.headsetInput(AudioDeviceInfo.TYPE_WIRED_HEADSET,26));
+  assertTrue(HeadsetMicRoute.headsetInput(AudioDeviceInfo.TYPE_USB_HEADSET,26));
+  assertTrue(HeadsetMicRoute.headsetInput(AudioDeviceInfo.TYPE_USB_DEVICE,26));
+ }
 }

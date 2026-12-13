@@ -38,26 +38,30 @@ object NaviLiteCodec {
 
     /** The total wire length of a frame whose header begins at [data]\[off], or -1 if the header isn't complete yet. */
     fun frameLengthAt(data: ByteArray, off: Int): Int {
-        if (off + HEADER_SIZE + CRC_SIZE > data.size) return -1
-        val size = (data[off + 7].toInt() and 0xff) or
-            ((data[off + 8].toInt() and 0xff) shl 8) or
-            ((data[off + 9].toInt() and 0xff) shl 16) or
-            ((data[off + 10].toInt() and 0xff) shl 24)
-        return HEADER_SIZE + CRC_SIZE + size
+        if (off < 0 || off > data.size - HEADER_SIZE - CRC_SIZE) return -1
+        val size = (data[off + 7].toLong() and 0xff) or
+            ((data[off + 8].toLong() and 0xff) shl 8) or
+            ((data[off + 9].toLong() and 0xff) shl 16) or
+            ((data[off + 10].toLong() and 0xff) shl 24)
+        val maxPayload = Int.MAX_VALUE.toLong() - HEADER_SIZE - CRC_SIZE
+        if (size > maxPayload) return -1
+        return (HEADER_SIZE + CRC_SIZE + size).toInt()
     }
 
-    fun serviceTypeAt(data: ByteArray, off: Int): Int = data[off + 6].toInt() and 0xff
+    fun serviceTypeAt(data: ByteArray, off: Int): Int {
+        require(off >= 0 && off <= data.size - HEADER_SIZE) { "Truncated Yamaha header" }
+        return data[off + 6].toInt() and 0xff
+    }
 
     fun payloadAt(data: ByteArray, off: Int): ByteArray {
-        val size = (data[off + 7].toInt() and 0xff) or
-            ((data[off + 8].toInt() and 0xff) shl 8) or
-            ((data[off + 9].toInt() and 0xff) shl 16) or
-            ((data[off + 10].toInt() and 0xff) shl 24)
-        return data.copyOfRange(off + 16, off + 16 + size)
+        val length = frameLengthAt(data, off)
+        require(length >= HEADER_SIZE + CRC_SIZE && length <= data.size - off) { "Truncated Yamaha frame" }
+        val payloadStart = off + HEADER_SIZE + CRC_SIZE
+        return data.copyOfRange(payloadStart, off + length)
     }
 
     fun hasMagicAt(data: ByteArray, off: Int): Boolean =
-        off + 4 <= data.size &&
+        off >= 0 && off <= data.size - 4 &&
             data[off] == MAGIC[0] && data[off + 1] == MAGIC[1] &&
             data[off + 2] == MAGIC[2] && data[off + 3] == MAGIC[3]
 }

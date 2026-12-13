@@ -42,12 +42,21 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends android.app.Activity {
+    private static String pendingSharedDestination;
+    public static synchronized void offerSharedDestination(String value) {
+        if (value == null) return;
+        String safe=value.trim();
+        if(safe.length()>=3 && safe.length()<=500 && !safe.contains("://") && safe.chars().noneMatch(Character::isISOControl)) pendingSharedDestination=safe;
+    }
+    private static synchronized String takeSharedDestination() { String value=pendingSharedDestination;pendingSharedDestination=null;return value; }
     private static final String REPOSITORY = "axelsarassamit/RideDeck-for-Yamaha";
     private static final int REQUEST_BLUETOOTH = 12;
     private String autoMapSession;
@@ -103,7 +112,9 @@ public class MainActivity extends android.app.Activity {
     private boolean cockpitVisible;
     private static long nextAutomaticBikeAttempt;
     private boolean activityVisible;
-    private File downloadedApk;
+    private volatile File downloadedApk;
+    private volatile HttpURLConnection activeUpdateConnection;
+    private volatile long updateDeadline;
     private MediaController mediaController;
     private BluetoothProfile a2dpProfile;
     private BluetoothProfile headsetProfile;
@@ -111,6 +122,7 @@ public class MainActivity extends android.app.Activity {
     private boolean headsetRequested;
     private final BluetoothProfile.ServiceListener profileListener = new BluetoothProfile.ServiceListener() {
         @Override public void onServiceConnected(int profile, BluetoothProfile proxy) {
+            if (isFinishing() || isDestroyed()) { try { BluetoothAdapter.getDefaultAdapter().closeProfileProxy(profile, proxy); } catch (RuntimeException ignored) { } return; }
             if (profile == BluetoothProfile.A2DP) { a2dpProfile = proxy; a2dpRequested = true; }
             if (profile == BluetoothProfile.HEADSET) { headsetProfile = proxy; headsetRequested = true; }
             showBluetoothConnection();
@@ -180,19 +192,25 @@ public class MainActivity extends android.app.Activity {
         activityVisible = true;
         GX12NotificationListener.activityVisible(true); RideQuietMode.visibility(this, true);
         handler.post(callRefresh);
-        String shared = getIntent().getStringExtra("shared_destination");
-        if (BuildConfig.YAMAHA && shared != null && !setupVisible) {
-            getIntent().removeExtra("shared_destination");
-            handler.postDelayed(() -> NavigationUi.search(this, shared), 400);
-        }
+        String shared = BuildConfig.YAMAHA && !setupVisible ? takeSharedDestination() : null;
+        if (shared != null) pendingSharedQuery=shared;
+        if (pendingSharedQuery != null) { handler.removeCallbacks(openSharedQuery);handler.postDelayed(openSharedQuery,400); }
     }
     @Override protected void onStop() {
+        HttpURLConnection update = activeUpdateConnection;
+        if (update != null) update.disconnect();
         BikeDiagnostics.record(this, "Riding UI hidden");
         activityVisible = false;
         handler.removeCallbacks(callRefresh);
+        handler.removeCallbacks(openSharedQuery);
         GX12NotificationListener.activityVisible(false); RideQuietMode.visibility(this, false);
         super.onStop();
     }
+    private String pendingSharedQuery;
+    private final Runnable openSharedQuery = () -> {
+        String query=pendingSharedQuery;
+        if(query!=null && !isFinishing() && !isDestroyed() && !setupVisible) { pendingSharedQuery=null;NavigationUi.search(this,query); }
+    };
     private final Runnable callRefresh = new Runnable() {
         @Override public void run() {
             if (BuildConfig.YAMAHA && !setupVisible && !RidePreferences.prefs(MainActivity.this).getString("phone_panel", "music").equals(renderedPanel)) buildScreen();
@@ -287,6 +305,8 @@ public class MainActivity extends android.app.Activity {
 
     @Override protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        HttpURLConnection update = activeUpdateConnection;
+        if (update != null) update.disconnect();
         if (voiceReplyReview != null) voiceReplyReview.dismiss();
         if (headsetMic != null) headsetMic.release();
         pendingHeadsetVoice = null;
@@ -407,11 +427,16 @@ public class MainActivity extends android.app.Activity {
         page = setupGroup(sections, "Help & diagnostics", "View connection details and share a log file", false);
         setupAction(page, "Yamaha Bluetooth Lab", () -> YamahaLabLauncher.open(this));
         Button diagnostics = button("View and share diagnostic log");
-        diagnostics.setOnClickListener(v -> {
-            String report = BikeDiagnostics.report(this);
+        diagnostics.setOnClickListener(v -> worker.execute(() -> {
+            final String report;
+            try { report = BikeDiagnostics.report(this); }
+            catch (Exception error) { runOnUiThread(() -> displayError("Could not prepare diagnostics. " + safeMessage(error))); return; }
             final String copy = report;
-            new android.app.AlertDialog.Builder(this).setTitle("Bike connection diagnostics").setMessage(report.length() > 12000 ? "Showing recent entries. Share log file includes the full report.\n" + report.substring(report.length() - 12000) : report)
-                .setPositiveButton("Share log file", (d, w) -> {
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                new android.app.AlertDialog.Builder(this).setTitle("Bike connection diagnostics").setMessage(report.length() > 12000 ? "Showing recent entries. Share log file includes the full report.\n" + report.substring(report.length() - 12000) : report)
+                .setPositiveButton("Share log file", (d, w) -> worker.execute(() -> {
+                    final Intent chooser;
                     try {
                         File folder = new File(getCacheDir(), "diagnostics"); folder.mkdirs();
                         File[] prior = folder.listFiles();
@@ -423,13 +448,15 @@ public class MainActivity extends android.app.Activity {
                             .putExtra(Intent.EXTRA_STREAM, file).putExtra(Intent.EXTRA_SUBJECT, "RideDeck diagnostic report")
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         share.setClipData(android.content.ClipData.newRawUri("RideDeck diagnostics", file));
-                        startActivity(Intent.createChooser(share, "Share log or save it to attach in this chat"));
-                    } catch (Exception error) { displayError("Could not export log. " + safeMessage(error)); }
-                }).setNegativeButton("Close", null).setNeutralButton("Copy", (d, w) -> {
+                        chooser = Intent.createChooser(share, "Share log or save it to attach in this chat");
+                    } catch (Exception error) { runOnUiThread(() -> displayError("Could not export log. " + safeMessage(error))); return; }
+                    runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) try { startActivity(chooser); } catch (RuntimeException error) { displayError("Could not open a share target."); } });
+                })).setNegativeButton("Close", null).setNeutralButton("Copy", (d, w) -> {
                     android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("RideDeck bike diagnostics", copy));
                 }).show();
-        }); page.addView(diagnostics, buttonParams());
+            });
+        })); page.addView(diagnostics, buttonParams());
         Button notifications = button("Allow app notifications"); notifications.setOnClickListener(v -> {
             if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 24);
             else android.widget.Toast.makeText(this, "Available when casting starts", android.widget.Toast.LENGTH_SHORT).show();
@@ -924,7 +951,7 @@ public class MainActivity extends android.app.Activity {
 
     private void castOrStop() {
         if (YamahaCastService.active) {
-            stopService(new Intent(this, YamahaCastService.class));
+            YamahaCastService.stop(this);
             android.widget.Toast.makeText(this, "Casting stopped", android.widget.Toast.LENGTH_SHORT).show();
         } else {
             if (castStatus == null) castStatus = text("", 14, RideStyle.TEXT, false);
@@ -1599,18 +1626,24 @@ public class MainActivity extends android.app.Activity {
 
     private void checkForUpdate() {
         updateStatus.setText("Checking the latest public GitHub release…");
+        updateDeadline = android.os.SystemClock.elapsedRealtime() + 120000L;
         worker.execute(() -> {
             try {
                 JSONObject release = getJson("https://api.github.com/repos/" + REPOSITORY + "/releases/latest");
-                String tag = release.getString("tag_name"); int localCode = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; int releaseCode = parseVersionCode(tag);
+                String tag = release.getString("tag_name"); int localCode = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; int releaseCode = UpdatePolicy.versionCode(tag);
                 if (releaseCode <= localCode) { showUpdateMessage("No newer stable version is available."); return; }
                 JSONArray assets = release.getJSONArray("assets"); String apkUrl = null, sumsUrl = null;
                 for (int i = 0; i < assets.length(); i++) { JSONObject asset = assets.getJSONObject(i); if (BuildConfig.UPDATE_ASSET.equals(asset.getString("name"))) apkUrl = asset.getString("browser_download_url"); if ("checksums.txt".equals(asset.getString("name"))) sumsUrl = asset.getString("browser_download_url"); }
                 if (apkUrl == null || sumsUrl == null) throw new IllegalStateException("The latest release is missing its APK or checksum file.");
                 String expectedHash = findHash(downloadText(sumsUrl), BuildConfig.UPDATE_ASSET);
                 File updateDir = new File(getCacheDir(), "updates"); if (!updateDir.exists() && !updateDir.mkdirs()) throw new IllegalStateException("Could not prepare the update folder.");
-                File apk = new File(updateDir, BuildConfig.UPDATE_ASSET); downloadFile(apkUrl, apk);
-                String actualHash = sha256(apk); if (!actualHash.equalsIgnoreCase(expectedHash)) { apk.delete(); throw new SecurityException("The downloaded APK failed its SHA-256 check."); }
+                File partial = new File(updateDir, BuildConfig.UPDATE_ASSET + ".part"); File apk = new File(updateDir, BuildConfig.UPDATE_ASSET); partial.delete();
+                try {
+                    downloadFile(apkUrl, partial);
+                    String actualHash = sha256(partial); if (!actualHash.equalsIgnoreCase(expectedHash)) throw new SecurityException("The downloaded APK failed its SHA-256 check.");
+                    verifyUpdateArchive(partial, localCode, releaseCode);
+                    java.nio.file.Files.move(partial.toPath(), apk.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } finally { partial.delete(); }
 
                 downloadedApk = apk; showUpdateMessage("Version " + tag + " is ready. Android will ask you to approve installation.");
                 runOnUiThread(() -> { if (canInstallPackages()) openInstaller(apk); else startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); });
@@ -1618,20 +1651,43 @@ public class MainActivity extends android.app.Activity {
         });
     }
 
-    private int parseVersionCode(String tag) {
-        try { String numeric = tag.startsWith("v") ? tag.substring(1) : tag; String[] pieces = numeric.split("\\."); int major = Integer.parseInt(pieces[0]); int minor = pieces.length > 1 ? Integer.parseInt(pieces[1]) : 0; int patch = pieces.length > 2 ? Integer.parseInt(pieces[2].replaceAll("[^0-9].*$", "")) : 0; return major * 10000 + minor * 100 + patch; }
-        catch (Exception ignored) { throw new IllegalArgumentException("Release tag must use a numeric version such as v0.1.1."); }
-    }
-
-    private JSONObject getJson(String address) throws Exception { HttpURLConnection c = openConnection(address); c.setRequestProperty("Accept", "application/vnd.github+json"); try (InputStream in = c.getInputStream()) { return new JSONObject(readText(in)); } finally { c.disconnect(); } }
+    private JSONObject getJson(String address) throws Exception { HttpURLConnection c = openConnection(address); try (InputStream in = c.getInputStream()) { return new JSONObject(readText(in)); } finally { c.disconnect(); } }
     private String downloadText(String address) throws Exception { HttpURLConnection c = openConnection(address); try (InputStream in = c.getInputStream()) { return readText(in); } finally { c.disconnect(); } }
-    private HttpURLConnection openConnection(String address) throws Exception { HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection(); c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setInstanceFollowRedirects(true); c.setRequestProperty("User-Agent", "RideDeck-Android"); return c; }
-    private String readText(InputStream input) throws Exception { StringBuilder b = new StringBuilder(); try (BufferedReader reader = new BufferedReader(new InputStreamReader(input, java.nio.charset.StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) b.append(line).append('\n'); } return b.toString(); }
-    private String findHash(String checksums, String filename) { for (String line : checksums.split("\\r?\\n")) { String[] f = line.trim().split("\\s+"); if (f.length >= 2 && f[1].replaceFirst("^\\*", "").equals(filename)) return f[0]; } throw new IllegalStateException("No SHA-256 checksum was published for the APK."); }
-    private void downloadFile(String address, File target) throws Exception { HttpURLConnection c = openConnection(address); try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(target)) { byte[] buffer = new byte[8192]; int count; while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count); } finally { c.disconnect(); } }
+    private HttpURLConnection openConnection(String address) throws Exception {
+        for (int redirects=0; redirects<=5; redirects++) {
+            checkUpdateTransfer(); URL url=ReleaseUrlPolicy.validate(address, REPOSITORY); HttpURLConnection c=(HttpURLConnection)url.openConnection();
+            c.setConnectTimeout(15000); c.setReadTimeout(15000); c.setInstanceFollowRedirects(false); c.setRequestProperty("User-Agent", "RideDeck-Android");
+            if ("api.github.com".equalsIgnoreCase(url.getHost())) c.setRequestProperty("Accept", "application/vnd.github+json");
+            activeUpdateConnection=c; int code=c.getResponseCode();
+            if (code==301||code==302||code==303||code==307||code==308) { String location=c.getHeaderField("Location"); c.disconnect(); activeUpdateConnection=null; if(location==null)throw new java.io.IOException("Update redirect did not include a destination."); address=new URL(url,location).toString(); continue; }
+            if(code!=200){ c.disconnect(); activeUpdateConnection=null; throw new java.io.IOException("GitHub update returned HTTP "+code+"."); }
+            return c;
+        }
+        throw new java.io.IOException("Too many update redirects.");
+    }
+    private void checkUpdateTransfer() throws java.io.IOException { if (Thread.currentThread().isInterrupted() || android.os.SystemClock.elapsedRealtime() > updateDeadline) throw new java.io.IOException("Update cancelled or timed out."); }
+    private String readText(InputStream input) throws Exception { java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream(); byte[] b=new byte[4096]; int n; while((n=input.read(b))!=-1){checkUpdateTransfer();if(out.size()+n>UpdatePolicy.MAX_TEXT_BYTES)throw new java.io.IOException("Update response is too large.");out.write(b,0,n);}return out.toString("UTF-8"); }
+    private String findHash(String checksums, String filename) { for (String line : checksums.split("\\r?\\n")) { String[] f = line.trim().split("\\s+"); if (f.length == 2 && f[1].replaceFirst("^\\*", "").equals(filename) && f[0].matches("[a-fA-F0-9]{64}")) return f[0]; } throw new IllegalStateException("No valid SHA-256 checksum was published for the APK."); }
+    private void downloadFile(String address, File target) throws Exception { HttpURLConnection c=openConnection(address); try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(target)){byte[] b=new byte[8192];int n;long total=0;while((n=in.read(b))!=-1){checkUpdateTransfer();total+=n;if(total>UpdatePolicy.MAX_APK_BYTES)throw new java.io.IOException("Update APK is too large.");out.write(b,0,n);}}finally{c.disconnect();if(activeUpdateConnection==c)activeUpdateConnection=null;} }
     private String sha256(File file) throws Exception { MessageDigest d = MessageDigest.getInstance("SHA-256"); try (InputStream in = new java.io.FileInputStream(file)) { byte[] b = new byte[8192]; int n; while ((n = in.read(b)) != -1) d.update(b, 0, n); } StringBuilder s = new StringBuilder(); for (byte v : d.digest()) s.append(String.format(Locale.ROOT, "%02x", v & 0xff)); return s.toString(); }
     private boolean canInstallPackages() { return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls(); }
-    private void openInstaller(File apk) { try { Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".apkprovider", apk); Intent i = new Intent(Intent.ACTION_INSTALL_PACKAGE); i.setDataAndType(uri, "application/vnd.android.package-archive"); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); if (downloadedApk != null && downloadedApk.equals(apk)) downloadedApk = null; startActivity(i); } catch (Exception e) { showUpdateMessage("Could not open Android’s installer: " + safeMessage(e)); } }
+    private Set<String> updateSigners(PackageInfo info) throws Exception {
+        android.content.pm.Signature[] signatures;
+        if (Build.VERSION.SDK_INT >= 28) {
+            android.content.pm.SigningInfo signing=info.signingInfo;
+            if(signing==null) return java.util.Collections.emptySet();
+            signatures=signing.hasMultipleSigners()?signing.getApkContentsSigners():signing.getSigningCertificateHistory();
+        } else signatures=info.signatures;
+        Set<String> result=new HashSet<>();
+        if(signatures!=null)for(android.content.pm.Signature signature:signatures)result.add(android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()),android.util.Base64.NO_WRAP));
+        return result;
+    }
+    private void verifyUpdateArchive(File archive,int localVersion,int releaseVersion)throws Exception {
+        int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+        PackageInfo candidate=getPackageManager().getPackageArchiveInfo(archive.getPath(),flags),installed=getPackageManager().getPackageInfo(getPackageName(),flags);
+        if(candidate==null||!UpdatePolicy.candidate(getPackageName(),candidate.packageName,localVersion,candidate.versionCode,releaseVersion,updateSigners(installed),updateSigners(candidate)))throw new SecurityException("Update package, version or signing identity does not match RideDeck Yamaha.");
+    }
+    private void openInstaller(File apk) { try { Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".apkprovider", apk); Intent i = new Intent(Intent.ACTION_VIEW); i.setDataAndType(uri, "application/vnd.android.package-archive"); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); if (downloadedApk != null && downloadedApk.equals(apk)) downloadedApk = null; startActivity(i); } catch (Exception e) { showUpdateMessage("Could not open Android’s installer: " + safeMessage(e)); } }
     private void showUpdateMessage(String message) { runOnUiThread(() -> { if (updateStatus != null) updateStatus.setText(message); }); }
     private String safeMessage(Exception error) { String m = error.getMessage(); return m == null || m.isBlank() ? error.getClass().getSimpleName() : m; }
     private String appVersion() { try { PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0); return info.versionName + " (" + info.versionCode + ")"; } catch (Exception ignored) { return "unknown"; } }

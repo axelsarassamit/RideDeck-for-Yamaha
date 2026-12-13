@@ -713,9 +713,9 @@ class NativeNavigationService : Service(), LocationListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if(RideAppExit.closed(this)) return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         if(intent?.action=="STOP") { RideBackgroundSession.navigationStopped(this); stopSelf(); return START_NOT_STICKY }
-        if(intent == null && !RideBackgroundSession.navigationActive(this)) { stopSelf(); return START_NOT_STICKY }
+        if(intent == null && !RideBackgroundSession.navigationActive(this)) return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         if(NativeNavigation.running) return START_STICKY
-        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) { RideBackgroundSession.navigationStopped(this); stopSelf(); return START_NOT_STICKY }
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) { RideBackgroundSession.navigationStopped(this); return RideAppExit.rejectQueuedStart(this,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) }
         val manager=getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("navigation","RideDeck navigation",NotificationManager.IMPORTANCE_LOW))
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)

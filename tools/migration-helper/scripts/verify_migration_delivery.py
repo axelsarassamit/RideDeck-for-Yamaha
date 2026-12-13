@@ -60,6 +60,8 @@ def validate_helper(badging, certificates, xmltree, target_sha, edition="dash"):
         raise ValueError("Unexpected helper Application attributes")
     if app.attributes.get("android:testOnly") is not True:
         raise ValueError("Migration helper must be testOnly")
+    if app.attributes.get("android:debuggable", False) is not False or re.search(r"^application-debuggable(?:\s|$)", badging, re.M):
+        raise ValueError("Migration helper must not be debuggable")
     if app.attributes.get("android:name", "android.app.Application") != "android.app.Application":
         raise ValueError("Unexpected helper Application")
     if "android:permission" in app.attributes:

@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 import struct
-from check_text_encoding import chars, check_file, problems, dex_strings
+from check_text_encoding import chars, check_file, problems, dex_strings, source_files
 
 class TextEncodingTests(unittest.TestCase):
     def test_corrupted_bullet_ellipsis_dimensions_and_thai_are_detected(self):
@@ -43,6 +43,12 @@ class TextEncodingTests(unittest.TestCase):
             self.assertEqual(['invalid UTF-8'], check_file(path))
             path.write_text('ถนนสุขุมวิท',encoding='utf-8')
             self.assertEqual([],check_file(path))
+
+    def test_source_archive_without_git_is_walked_and_build_outputs_are_skipped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);(root/'app').mkdir();(root/'app'/'Text.kt').write_text('valid',encoding='utf-8')
+            (root/'build').mkdir();(root/'build'/'Generated.kt').write_text('ignored',encoding='utf-8')
+            self.assertEqual([root/'app'/'Text.kt'],list(source_files(root)))
 
 if __name__ == '__main__':
     unittest.main()
